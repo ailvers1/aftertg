@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <title>AILVERS LED 벽면 AR 배치</title>
+  <style>
+    *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font-family:system-ui,"Noto Sans KR",sans-serif}
+    canvas{position:fixed;inset:0;touch-action:none}.panel{position:fixed;z-index:10;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));display:flex;justify-content:space-between;gap:10px;align-items:flex-start;pointer-events:none}.info,.actions{pointer-events:auto;background:#07111fe8;border:1px solid #35506f;border-radius:14px;padding:10px 12px;backdrop-filter:blur(10px)}.info strong{display:block;color:#40e0d0}.info span{display:block;font-size:12px;color:#c8d5e6;margin-top:2px}.actions{display:flex;gap:7px}.actions button,.start button{border:0;border-radius:10px;padding:9px 12px;font-weight:800}.actions button{background:#17283d;color:#fff}.actions .danger{background:#69313a}.guide{position:fixed;z-index:9;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);max-width:calc(100% - 28px);padding:10px 15px;border-radius:30px;background:#07111fe8;border:1px solid #35506f;text-align:center;font-size:13px;white-space:nowrap}.start{position:fixed;z-index:20;inset:0;display:grid;place-items:center;background:radial-gradient(circle,#17384c,#03070d 70%);padding:24px}.start-card{max-width:430px;text-align:center;background:#0a1625;border:1px solid #29445f;border-radius:20px;padding:26px;box-shadow:0 20px 60px #0009}.start h1{margin:0 0 10px;font-size:24px}.start p{color:#b5c5d8;line-height:1.6}.start button{width:100%;margin-top:10px;background:#40e0d0;color:#04201e;padding:13px}.start a{display:block;margin-top:14px;color:#9cb4cd}.hidden{display:none!important}@media(max-width:560px){.panel{display:block}.actions{position:fixed;right:12px;top:max(12px,env(safe-area-inset-top))}.info{margin-right:150px}.guide{font-size:12px}}
+  </style>
+</head>
+<body>
+  <div class="start" id="startScreen"><div class="start-card"><h1>벽면 좌표 AR 배치</h1><p>휴대폰을 천천히 움직여 벽을 인식시킨 뒤, 표시되는 원을 원하는 위치에 맞추고 화면을 탭하세요. 전광판은 해당 공간 좌표에 고정됩니다.</p><button id="begin">카메라 AR 시작</button><a href="./">시뮬레이터로 돌아가기</a></div></div>
+  <div class="panel hidden" id="panel"><div class="info"><strong id="sizeInfo">LED 전광판</strong><span id="status">벽면을 인식하는 중입니다…</span></div><div class="actions"><button id="replace">다시 배치</button><button class="danger" id="clear">제거</button><button id="exit">종료</button></div></div>
+  <div class="guide hidden" id="guide">벽을 비추고 원이 나타나면 화면을 탭하세요</div>
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+    const saved=JSON.parse(localStorage.getItem('ailversLedAr')||'null');
+    const config=saved||{width:5,height:3,texture:''};
+    const $=id=>document.getElementById(id);
+    $('sizeInfo').textContent=`LED 전광판 ${config.width.toFixed(2)} × ${config.height.toFixed(2)} m`;
+
+    const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
+    renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
+    const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();scene.add(new THREE.HemisphereLight(0xffffff,0x334455,2));
+    const reticle=new THREE.Mesh(new THREE.RingGeometry(.08,.105,48).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x40e0d0,side:THREE.DoubleSide}));reticle.matrixAutoUpdate=false;reticle.visible=false;scene.add(reticle);
+    let session=null,hitSource=null,refSpace=null,viewerSpace=null,lastHit=null,placed=null,anchor=null,placing=true;
+
+    function makeDisplay(){
+      const group=new THREE.Group(),w=Math.max(.1,config.width),h=Math.max(.1,config.height),depth=Math.min(.09,Math.max(.025,w*.012));
+      const frame=new THREE.Mesh(new THREE.BoxGeometry(w+.06,h+.06,depth),new THREE.MeshStandardMaterial({color:0x111820,roughness:.65,metalness:.35}));group.add(frame);
+      const loader=new THREE.TextureLoader();const material=new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide});
+      if(config.texture){const tex=loader.load(config.texture);tex.colorSpace=THREE.SRGBColorSpace;material.map=tex}
+      const screen=new THREE.Mesh(new THREE.PlaneGeometry(w,h),material);screen.position.z=depth/2+.003;group.add(screen);return group;
+    }
+    async function begin(){
+      if(!navigator.xr||!isSecureContext){$('status').textContent='이 기기에서는 WebXR을 사용할 수 없습니다.';alert('Android Chrome과 HTTPS 환경에서 실행해 주세요.');return}
+      try{
+        session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['anchors','dom-overlay'],domOverlay:{root:document.body}});
+        await renderer.xr.setSession(session);refSpace=await session.requestReferenceSpace('local-floor');viewerSpace=await session.requestReferenceSpace('viewer');hitSource=await session.requestHitTestSource({space:viewerSpace});
+        $('startScreen').classList.add('hidden');$('panel').classList.remove('hidden');$('guide').classList.remove('hidden');
+        session.addEventListener('select',placeAtHit);session.addEventListener('end',()=>location.href='./');renderer.setAnimationLoop(render);
+      }catch(e){alert('AR을 시작하지 못했습니다. 카메라 권한과 AR 지원 여부를 확인해 주세요.')}
+    }
+    async function placeAtHit(){
+      if(!placing||!lastHit)return;
+      const pose=lastHit.getPose(refSpace);if(!pose)return;
+      if(placed)scene.remove(placed);if(anchor){anchor.delete?.();anchor=null}
+      placed=makeDisplay();const matrix=new THREE.Matrix4().fromArray(pose.transform.matrix);const pos=new THREE.Vector3(),quat=new THREE.Quaternion(),scale=new THREE.Vector3();matrix.decompose(pos,quat,scale);
+      const surfaceAdjust=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-Math.PI/2);placed.position.copy(pos);placed.quaternion.copy(quat).multiply(surfaceAdjust);scene.add(placed);
+      if(typeof lastHit.createAnchor==='function'){try{anchor=await lastHit.createAnchor()}catch(e){anchor=null}}
+      placing=false;reticle.visible=false;$('status').textContent=anchor?'공간 앵커에 고정되었습니다. 이동해서 확인해 보세요.':'감지된 벽면 좌표에 고정되었습니다. 이동해서 확인해 보세요.';$('guide').textContent='전광판이 실제 공간 좌표에 고정되었습니다';
+    }
+    function render(_,frame){
+      if(frame&&hitSource&&refSpace){
+        if(anchor&&placed){const anchorPose=frame.getPose(anchor.anchorSpace,refSpace);if(anchorPose){const m=new THREE.Matrix4().fromArray(anchorPose.transform.matrix),p=new THREE.Vector3(),q=new THREE.Quaternion(),s=new THREE.Vector3();m.decompose(p,q,s);placed.position.copy(p);placed.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-Math.PI/2))}}
+        if(placing){const hits=frame.getHitTestResults(hitSource);lastHit=hits[0]||null;if(lastHit){const pose=lastHit.getPose(refSpace);reticle.visible=!!pose;if(pose)reticle.matrix.fromArray(pose.transform.matrix)}else reticle.visible=false}
+      }
+      renderer.render(scene,camera);
+    }
+    $('begin').addEventListener('click',begin);$('replace').addEventListener('click',()=>{placing=true;anchor?.delete?.();anchor=null;$('status').textContent='새 위치를 찾는 중입니다…';$('guide').textContent='벽을 비추고 원이 나타나면 화면을 탭하세요'});$('clear').addEventListener('click',()=>{if(placed)scene.remove(placed);placed=null;anchor?.delete?.();anchor=null;placing=true;$('status').textContent='전광판을 제거했습니다. 새 위치를 선택하세요.'});$('exit').addEventListener('click',()=>session?session.end():location.href='./');addEventListener('resize',()=>renderer.setSize(innerWidth,innerHeight));
+  </script>
+</body>
+</html>
