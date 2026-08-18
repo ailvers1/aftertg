@@ -14,11 +14,11 @@
   </style>
 </head>
 <body>
-  <div class="start" id="startScreen"><div class="start-card"><h1>4점 설치 영역 지정</h1><p>실제 제품이 설치될 네 모서리를 좌하 → 우하 → 우상 → 좌상 순서로 딱 네 번 선택하세요. 화면에서 사다리꼴이나 마름모처럼 보여도 네 점의 원근 형태 그대로 제품 영역을 배치합니다.</p><button id="begin">카메라로 설치 위치 지정</button><a href="./">직접 입력으로 돌아가기</a></div></div>
-  <div class="top hidden" id="top"><div class="card info"><strong id="title">LED 설치 영역 측정</strong><span id="status">벽면을 인식하는 중입니다…</span></div><div class="card actions"><button class="btn" id="undo">한 점 취소</button><button class="btn danger" id="reset">초기화</button><button class="btn" id="exit">종료</button></div></div>
+  <div class="start" id="startScreen"><div class="start-card"><h1>제품 설치 위치 지정</h1><p>벽면 중앙을 한 번 선택하면 입력한 제품 크기의 직사각형이 먼저 배치됩니다. 이후 네 꼭지점을 선택하고 벽면의 원하는 위치를 눌러 모양과 원근을 조절하세요.</p><button id="begin">카메라로 제품 배치</button><a href="./">직접 입력으로 돌아가기</a></div></div>
+  <div class="top hidden" id="top"><div class="card info"><strong id="title">제품 설치 위치 지정</strong><span id="status">벽면을 인식하는 중입니다…</span></div><div class="card actions"><button class="btn danger" id="reset">배치 초기화</button><button class="btn" id="exit">종료</button></div></div>
   <div class="bottom hidden" id="bottom">
     <div class="result"><div class="metric live"><span>설치면 인식</span><b id="surfaceType">벽면을 비춰주세요</b></div><div class="metric"><span>실측 가로</span><b id="measuredW">—</b></div><div class="metric"><span>실측 세로</span><b id="measuredH">—</b></div><div class="metric"><span>실측 면적</span><b id="measuredArea">—</b></div><div class="metric"><span>입력 LED 크기</span><b id="targetSize">—</b></div><div class="metric live"><span>현재 시청거리</span><b id="viewerDistance">측정 대기</b></div></div>
-    <div class="controls"><div class="row"><span class="label">4점 측정</span><span class="guide" id="guide">① 왼쪽 아래를 선택하세요</span></div><div class="row"><span class="label">제품 배치</span><button class="btn active" data-fit="area">실측 직사각형 보정</button><button class="btn" data-fit="input">입력 크기 유지</button><button class="btn" id="apply" disabled>이 위치와 크기 적용</button></div></div>
+    <div class="controls"><div class="row"><span class="label">배치 안내</span><span class="guide" id="guide">벽면 중앙을 선택해 제품을 배치하세요</span></div><div class="row" id="cornerControls"><span class="label">꼭지점 조절</span><button class="btn active" data-corner="0">왼쪽 아래</button><button class="btn" data-corner="1">오른쪽 아래</button><button class="btn" data-corner="2">오른쪽 위</button><button class="btn" data-corner="3">왼쪽 위</button></div><div class="row"><span class="label">제품 형태</span><button class="btn active" data-fit="area">조절한 형태</button><button class="btn" data-fit="input">직사각형 유지</button><button class="btn" id="apply" disabled>이 위치와 크기 적용</button></div></div>
   </div>
   <script type="module">
     import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
@@ -31,13 +31,13 @@
     const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();scene.add(new THREE.HemisphereLight(0xffffff,0x334455,2));
     const reticle=new THREE.Mesh(new THREE.RingGeometry(.06,.085,40).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x40e0d0,side:THREE.DoubleSide}));reticle.matrixAutoUpdate=false;reticle.visible=false;scene.add(reticle);
     const pointGroup=new THREE.Group();scene.add(pointGroup);let edgeLine=null,display=null;
-    let session=null,hitSource=null,refSpace=null,lastHit=null,lastSurfaceIsWall=false,measureMode=4,fitMode='area',points=[],lastUiAt=0,displayCenter=null,viewerDistanceValue=null;const viewerPosition=new THREE.Vector3();
+    let session=null,hitSource=null,refSpace=null,lastHit=null,lastSurfaceIsWall=false,measureMode=4,fitMode='area',points=[],selectedCorner=0,lastUiAt=0,displayCenter=null,viewerDistanceValue=null;const viewerPosition=new THREE.Vector3();
     const instructions4=['① 왼쪽 아래를 선택하세요','② 오른쪽 아래를 선택하세요','③ 오른쪽 위를 선택하세요','④ 왼쪽 위를 선택하세요'];
 
     function distance(a,b){return a.distanceTo(b)}
     function corners(){if(points.length<3)return null;const p0=points[0].position,p1=points[1].position;if(measureMode===3){const p3=points[2].position,p2=p1.clone().add(p3).sub(p0);return[p0,p1,p2,p3]}if(points.length<4)return null;return points.map(p=>p.position)}
     function dimensions(cs=corners()){if(!cs)return null;const w=(distance(cs[0],cs[1])+distance(cs[3],cs[2]))/2,h=(distance(cs[0],cs[3])+distance(cs[1],cs[2]))/2;return{w,h,area:w*h}}
-    function marker(position,index){const g=new THREE.Group(),dot=new THREE.Mesh(new THREE.SphereGeometry(.035,20,12),new THREE.MeshBasicMaterial({color:0x40e0d0}));g.add(dot);const ring=new THREE.Mesh(new THREE.RingGeometry(.045,.055,32),new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide}));ring.lookAt(camera.position);g.add(ring);g.position.copy(position);g.userData.index=index;return g}
+    function marker(position,index){const selected=index===selectedCorner,g=new THREE.Group(),dot=new THREE.Mesh(new THREE.SphereGeometry(selected ? 0.05 : 0.035,20,12),new THREE.MeshBasicMaterial({color:selected ? 0xffd166 : 0x40e0d0}));g.add(dot);const ring=new THREE.Mesh(new THREE.RingGeometry(.045,.06,32),new THREE.MeshBasicMaterial({color:selected ? 0xffd166 : 0xffffff,side:THREE.DoubleSide}));ring.lookAt(camera.position);g.add(ring);g.position.copy(position);g.userData.index=index;return g}
     function clearVisuals(){pointGroup.clear();if(edgeLine){scene.remove(edgeLine);edgeLine.geometry.dispose();edgeLine=null}if(display){scene.remove(display);display.geometry.dispose();display.material.dispose();display=null}displayCenter=null}
     function updateVisuals(){
       clearVisuals();points.forEach((p,i)=>pointGroup.add(marker(p.position,i)));
@@ -49,7 +49,7 @@
       const center=cs.reduce((sum,p)=>sum.add(p),new THREE.Vector3()).multiplyScalar(.25),x=cs[1].clone().sub(cs[0]).add(cs[2].clone().sub(cs[3])).normalize(),left=cs[3].clone().sub(cs[0]),normal=new THREE.Vector3().crossVectors(x,left).normalize(),y=new THREE.Vector3().crossVectors(normal,x).normalize();if(y.dot(left)<0)y.negate();const hw=width/2,hh=height/2;return[center.clone().addScaledVector(x,-hw).addScaledVector(y,-hh),center.clone().addScaledVector(x,hw).addScaledVector(y,-hh),center.clone().addScaledVector(x,hw).addScaledVector(y,hh),center.clone().addScaledVector(x,-hw).addScaledVector(y,hh)]
     }
     function displayCorners(cs){
-      const d=dimensions(cs),width=fitMode==='area'?d.w:config.width,height=fitMode==='area'?d.h:config.height;return rectifiedCorners(cs,width,height);
+      if(fitMode==='area')return cs;return rectifiedCorners(cs,config.width,config.height);
     }
     function buildDisplay(cs){
       const dc=displayCorners(cs),positions=new Float32Array([...dc[0].toArray(),...dc[1].toArray(),...dc[2].toArray(),...dc[3].toArray()]);
@@ -59,25 +59,25 @@
     }
     function updateReadout(){
       const d=dimensions();$('measuredW').textContent=d?fmt(d.w):points.length>1?fmt(distance(points[0].position,points[1].position)):'—';$('measuredH').textContent=d?fmt(d.h):'—';$('measuredArea').textContent=d?d.area.toFixed(2)+' ㎡':'—';if(!displayCenter)$('viewerDistance').textContent='측정 대기';
-      const need=measureMode,done=points.length>=need;$('apply').disabled=!done;$('guide').textContent=done?'네 점 지정 완료 · 제품이 선택한 사각형에 맞춰졌습니다':instructions4[points.length];$('status').textContent=done?`설치 영역 ${d.w.toFixed(2)} × ${d.h.toFixed(2)} m · 위치가 맞으면 적용하세요.`:`${points.length}/${need}점 측정 · ${instructions4[points.length]}`;
+      const done=points.length===4;$('apply').disabled=!done;$('guide').textContent=done?`${['왼쪽 아래','오른쪽 아래','오른쪽 위','왼쪽 위'][selectedCorner]} 꼭지점을 조절 중입니다`:'벽면 중앙을 선택해 제품을 배치하세요';$('status').textContent=done?`제품 배치 ${d.w.toFixed(2)} × ${d.h.toFixed(2)} m · 꼭지점을 조절한 뒤 적용하세요.`:'벽면을 비추고 중앙을 한 번 선택하세요.';
     }
     async function begin(){
       if(!navigator.xr||!isSecureContext){alert('Android Chrome과 HTTPS 환경에서 실행해 주세요.');return}
       try{session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['anchors','dom-overlay'],domOverlay:{root:document.body}});await renderer.xr.setSession(session);refSpace=await session.requestReferenceSpace('local-floor');const viewer=await session.requestReferenceSpace('viewer');hitSource=await session.requestHitTestSource({space:viewer});$('startScreen').classList.add('hidden');$('top').classList.remove('hidden');$('bottom').classList.remove('hidden');session.addEventListener('select',selectPoint);session.addEventListener('end',()=>location.href='./');renderer.setAnimationLoop(render);updateReadout()}catch(e){alert('AR을 시작하지 못했습니다. 카메라 권한과 AR 지원 여부를 확인해 주세요.')}
     }
     async function selectPoint(){
-      if(Date.now()-lastUiAt<600||!lastHit||points.length>=measureMode)return;if(!lastSurfaceIsWall){$('status').textContent='벽부형 제품입니다. 바닥이 아니라 수직 벽면을 비춰주세요.';return}const pose=lastHit.getPose(refSpace);if(!pose)return;const p=new THREE.Vector3(pose.transform.position.x,pose.transform.position.y,pose.transform.position.z),entry={position:p,anchor:null};points.push(entry);updateVisuals();
-      if(typeof lastHit.createAnchor==='function'){try{entry.anchor=await lastHit.createAnchor()}catch(e){entry.anchor=null}}
+      if(Date.now()-lastUiAt<600||!lastHit)return;if(!lastSurfaceIsWall){$('status').textContent='벽부형 제품입니다. 바닥이 아니라 수직 벽면을 비춰주세요.';return}const pose=lastHit.getPose(refSpace);if(!pose)return;const p=new THREE.Vector3(pose.transform.position.x,pose.transform.position.y,pose.transform.position.z);
+      if(!points.length){const m=pose.transform.matrix,normal=new THREE.Vector3(m[4],m[5],m[6]).normalize(),up=new THREE.Vector3(0,1,0),right=new THREE.Vector3().crossVectors(up,normal).normalize();if(!right.lengthSq())right.set(1,0,0);const hw=config.width/2,hh=config.height/2;points=[{position:p.clone().addScaledVector(right,-hw).addScaledVector(up,-hh),anchor:null},{position:p.clone().addScaledVector(right,hw).addScaledVector(up,-hh),anchor:null},{position:p.clone().addScaledVector(right,hw).addScaledVector(up,hh),anchor:null},{position:p.clone().addScaledVector(right,-hw).addScaledVector(up,hh),anchor:null}];selectedCorner=0}else{points[selectedCorner].anchor?.delete?.();points[selectedCorner]={position:p,anchor:null};if(typeof lastHit.createAnchor==='function'){try{points[selectedCorner].anchor=await lastHit.createAnchor()}catch(e){}}selectedCorner=(selectedCorner+1)%4;document.querySelectorAll('[data-corner]').forEach(b=>b.classList.toggle('active',+b.dataset.corner===selectedCorner))}updateVisuals();
     }
     function render(_,frame){
-      if(frame&&hitSource&&refSpace){const hits=frame.getHitTestResults(hitSource);lastHit=hits[0]||null;if(lastHit&&points.length<measureMode){const pose=lastHit.getPose(refSpace);reticle.visible=!!pose;if(pose){reticle.matrix.fromArray(pose.transform.matrix);lastSurfaceIsWall=Math.abs(pose.transform.matrix[5])<.45;reticle.material.color.setHex(lastSurfaceIsWall?0x40e0d0:0xffa24c);$('surfaceType').textContent=lastSurfaceIsWall?'벽면 인식됨':'바닥/수평면';}}else{reticle.visible=false;if(!lastHit){lastSurfaceIsWall=false;$('surfaceType').textContent='벽면을 비춰주세요'}}
+      if(frame&&hitSource&&refSpace){const hits=frame.getHitTestResults(hitSource);lastHit=hits[0]||null;if(lastHit){const pose=lastHit.getPose(refSpace);reticle.visible=!!pose;if(pose){reticle.matrix.fromArray(pose.transform.matrix);lastSurfaceIsWall=Math.abs(pose.transform.matrix[5])<.45;reticle.material.color.setHex(lastSurfaceIsWall?0x40e0d0:0xffa24c);$('surfaceType').textContent=lastSurfaceIsWall?'벽면 인식됨':'바닥/수평면';}}else{reticle.visible=false;lastSurfaceIsWall=false;$('surfaceType').textContent='벽면을 비춰주세요'}
         let moved=false;for(const p of points){if(p.anchor){const ap=frame.getPose(p.anchor.anchorSpace,refSpace);if(ap){p.position.set(ap.transform.position.x,ap.transform.position.y,ap.transform.position.z);moved=true}}}if(moved)updateVisuals();if(displayCenter){renderer.xr.getCamera(camera).getWorldPosition(viewerPosition);viewerDistanceValue=viewerPosition.distanceTo(displayCenter);$('viewerDistance').textContent=(viewerDistanceValue<10?viewerDistanceValue.toFixed(2):viewerDistanceValue.toFixed(1))+' m'}}
       renderer.render(scene,camera);
     }
-    function resetPoints(){points.forEach(p=>p.anchor?.delete?.());points=[];clearVisuals();updateReadout()}
+    function resetPoints(){points.forEach(p=>p.anchor?.delete?.());points=[];selectedCorner=0;document.querySelectorAll('[data-corner]').forEach(b=>b.classList.toggle('active',+b.dataset.corner===0));clearVisuals();updateReadout()}
     document.querySelectorAll('.card,.controls,.result').forEach(el=>el.addEventListener('pointerdown',()=>lastUiAt=Date.now(),{passive:true}));
-    document.querySelectorAll('[data-fit]').forEach(btn=>btn.addEventListener('click',()=>{fitMode=btn.dataset.fit;document.querySelectorAll('[data-fit]').forEach(b=>b.classList.toggle('active',b===btn));updateVisuals()}));
-    $('apply').addEventListener('click',()=>{const d=dimensions();if(!d)return;localStorage.setItem('ailversLedMeasure',JSON.stringify({width:d.w,height:d.h,distance:viewerDistanceValue,savedAt:Date.now()}));session?session.end():location.href='./'});$('undo').addEventListener('click',()=>{const p=points.pop();p?.anchor?.delete?.();updateVisuals()});$('reset').addEventListener('click',resetPoints);$('exit').addEventListener('click',()=>session?session.end():location.href='./');$('begin').addEventListener('click',begin);addEventListener('resize',()=>renderer.setSize(innerWidth,innerHeight));
+    document.querySelectorAll('[data-fit]').forEach(btn=>btn.addEventListener('click',()=>{fitMode=btn.dataset.fit;document.querySelectorAll('[data-fit]').forEach(b=>b.classList.toggle('active',b===btn));updateVisuals()}));document.querySelectorAll('[data-corner]').forEach(btn=>btn.addEventListener('click',()=>{selectedCorner=+btn.dataset.corner;document.querySelectorAll('[data-corner]').forEach(b=>b.classList.toggle('active',b===btn));updateReadout()}));
+    $('apply').addEventListener('click',()=>{const d=dimensions();if(!d)return;localStorage.setItem('ailversLedMeasure',JSON.stringify({width:d.w,height:d.h,distance:viewerDistanceValue,savedAt:Date.now()}));session?session.end():location.href='./'});$('reset').addEventListener('click',resetPoints);$('exit').addEventListener('click',()=>session?session.end():location.href='./');$('begin').addEventListener('click',begin);addEventListener('resize',()=>renderer.setSize(innerWidth,innerHeight));
   </script>
 </body>
 </html>
